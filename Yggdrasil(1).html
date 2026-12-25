@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Yggdrasil — Living Timelines</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#02080c;color:#d0e7e5;font:12px/1.4 system-ui,sans-serif}body.transparent{background:transparent}canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}#world{cursor:grab}#world:active{cursor:grabbing}#effect,#cloud-layer{pointer-events:none}#controls{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;padding:5px;background:#051216a6;border:1px solid #679e9b45;border-radius:100px;backdrop-filter:blur(16px);transition:opacity .25s;white-space:nowrap;z-index:2}button{border:0;background:transparent;color:#c1d7d7;font:inherit;padding:9px 13px;border-radius:30px;cursor:pointer}button:hover,button:focus-visible{background:#104b47;color:white;outline:none}button.active{color:#a7ffc1;background:#12453d88}#speed{width:54px;accent-color:#70f1be}body.clean #controls,body.clean #hint{opacity:0;pointer-events:none}#hint{position:fixed;bottom:69px;width:100%;text-align:center;letter-spacing:.09em;font-size:10px;color:#a9d2d0aa;pointer-events:none;text-shadow:0 2px 10px black;transition:opacity .25s}@media(max-width:620px){#controls{bottom:10px;gap:0;max-width:calc(100vw - 12px);overflow:auto;justify-content:flex-start}button{padding:8px 9px;font-size:11px}#speed{width:38px;flex-shrink:0}#hint{bottom:58px}}
+</style>
+</head>
+<body>
+<canvas id="sky-layer" aria-hidden="true" style="pointer-events:none"></canvas>
+<canvas id="world" aria-label="Procedural three-dimensional glowing cosmic tree"></canvas>
+<canvas id="effect" aria-hidden="true"></canvas>
+<canvas id="cloud-layer" aria-hidden="true"></canvas>
+<div id="hint">DRAG TO ORBIT · SCROLL TO ZOOM · C TO ENTER CORE · H TO HIDE CONTROLS</div>
+<div id="controls">
+<button id="pause">Pause</button><button id="music" aria-label="Play background music" title="Play background music">♫ Music off</button><button id="core">Enter core</button><button id="orbit">Orbit</button><button id="surge">Surge</button><button id="scene">Tree only</button><button id="reset">Reset view</button><button id="save">PNG</button><button id="full">Fullscreen</button><input id="speed" type="range" min="0.15" max="2.5" step="0.05" value="1" title="Timeline animation speed" aria-label="Animation speed">
+</div>
+<audio id="background-music" src="yggdrasil-ambient.wav" autoplay loop preload="auto"></audio>
+<script>
+'use strict';
+// Self-contained procedural artwork. All geometry, cloud textures, lighting and the close-up character are generated at runtime. No external pictures, libraries or network requests.
+// Geometry uses 3D points; all cameras project onto a layered, additive Canvas 2D compositor.
+const skyCanvas=document.getElementById('sky-layer'),skyCtx=skyCanvas.getContext('2d'),world=document.getElementById('world'), fx=document.getElementById('effect'), ctx=world.getContext('2d'), over=fx.getContext('2d'), smokeCanvas=document.getElementById('cloud-layer'), smokeCtx=smokeCanvas.getContext('2d');
+const W=1600,H=900, PI=Math.PI, TAU=PI*2;
+let seed=716384;function rnd(){seed=(Math.imul(seed,1664525)+1013904223)|0;return (seed>>>0)/4294967296}
+const lerp=(a,b,t)=>a+(b-a)*t, clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)), rand=(a,b)=>lerp(a,b,rnd());
+const V=(x,y,z=0)=>({x,y,z}), add=(a,b)=>V(a.x+b.x,a.y+b.y,a.z+b.z), mul=(v,n)=>V(v.x*n,v.y*n,v.z*n), mix=(a,b,t)=>V(lerp(a.x,b.x,t),lerp(a.y,b.y,t),lerp(a.z,b.z,t));
+const hash=(x,y,s=0)=>{let n=Math.imul(x+137*s,374761393)+Math.imul(y+177*s,668265263);n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295};
+function noise(x,y,s=0){let X=Math.floor(x),Y=Math.floor(y),a=x-X,b=y-Y;a=a*a*(3-2*a);b=b*b*(3-2*b);return lerp(lerp(hash(X,Y,s),hash(X+1,Y,s),a),lerp(hash(X,Y+1,s),hash(X+1,Y+1,s),a),b)}
+function fbm(x,y,s=0,n=5){let sum=0,amp=.53;for(let i=0;i<n;i++){sum+=noise(x,y,s+i*19)*amp;x=x*2.03+4.71;y=y*2.01-1.94;amp*=.49}return sum}
+function gauss(x,y,cx,cy,sx,sy){return Math.exp(-(((x-cx)/sx)**2+((y-cy)/sy)**2))}
+// Background: domain-warped fractal turbulent gas, contrasting streams of shadow and cyan/green emission.
+const bg=document.createElement('canvas');bg.width=1000;bg.height=562;
+function buildSky(){let c=bg.getContext('2d'), im=c.createImageData(bg.width,bg.height),d=im.data;
+ for(let j=0;j<bg.height;j++)for(let i=0;i<bg.width;i++){
+ let x=i/bg.width,y=j/bg.height,nx=x*7.0,ny=y*4.4;
+ let a=fbm(nx+6,ny,4,5),b=fbm(nx-4,ny+3,18,5);
+ let q=fbm(nx+3.3*a,ny+3.0*b,81,6), fine=fbm(nx*4+5*a,ny*4+4*b,39,4);
+ let fold=fbm(nx*.59+2.3*q,ny*.8-1.8*q,7,5);
+ let vein=Math.pow(clamp((q-.24)*1.52),1.5);
+ let green=gauss(x,y,.51,.67,.30,.37),blue=gauss(x,y,.49,.25,.5,.34), left=gauss(x,y,.12,.52,.24,.44);
+ let shadow=clamp((fold-.32)*2.45)*(.7+.3*fine), strength=(.45+shadow*.55)*(.30+vein*1.8);
+ let vign=Math.min(1,1.48-1.18*Math.hypot((x-.51)*.84,(y-.5)*1.0));
+ let g=(green*164+blue*66+left*69+15)*strength, bl=(green*83+blue*113+left*76+10)*strength, r=(green*47+blue*12+6)*strength;
+ let grain=(hash(i,j,200)-.5)*8;
+ let offset=(j*bg.width+i)*4;d[offset]=clamp((r+grain)*vign,0,255);d[offset+1]=clamp((g+grain)*vign,0,255);d[offset+2]=clamp((bl+grain)*vign,0,255);d[offset+3]=255;
+ }c.putImageData(im,0,0)
+}buildSky();
+// Procedurally generated fractal gas sprite textures. These are mathematical textures, not image assets.
+const palettes=[[8,116,190],[8,47,125],[26,84,190],[112,52,180],[8,172,146],[44,172,52],[5,22,29],[1,6,12],[82,198,235],[80,84,198]];
+const sprites=[];
+for(let k=0;k<palettes.length;k++){sprites[k]=[];for(let j=0;j<5;j++){let s=document.createElement('canvas');s.width=s.height=112;let c=s.getContext('2d'),im=c.createImageData(112,112);let color=palettes[k],dark=k===6||k===7;
+ for(let y=0;y<112;y++)for(let x=0;x<112;x++){let px=(x-56)/56,py=(y-56)/56,r=Math.hypot(px,py),n=fbm(px*3.5+j*4,py*3.5,90+j*37,5),m=fbm(px*9+3*n,py*9-3*n,47+j*13,4),rad=clamp(1-r+(.5-n)*.55);
+ let edge=clamp(rad*1.55), density=Math.pow(edge,1.55)*clamp((n-.25)*2.25)*(.45+1.0*m);
+ let alpha=clamp(density*(dark?2.6:1.55));
+ let lum=.45+n*.62+m*.38;let o=(y*112+x)*4;
+ im.data[o]=clamp(color[0]*lum+(dark?0:m*m*22),0,255);
+ im.data[o+1]=clamp(color[1]*lum,0,255);im.data[o+2]=clamp(color[2]*lum,0,255);im.data[o+3]=alpha*255
+ }c.putImageData(im,0,0);sprites[k].push(s)
+ }}
+// The tree skeleton is a 3D network of hand-designed main curves, recursively forked in depth.
+function catmull(ps,steps=36){let result=[];for(let i=0;i<ps.length-1;i++){let p0=ps[Math.max(0,i-1)],p1=ps[i],p2=ps[i+1],p3=ps[Math.min(ps.length-1,i+2)];for(let j=0;j<steps;j++){let t=j/steps,t2=t*t,t3=t2*t;let f=k=>.5*((2*p1[k])+(-p0[k]+p2[k])*t+(2*p0[k]-5*p1[k]+4*p2[k]-p3[k])*t2+(-p0[k]+3*p1[k]-3*p2[k]+p3[k])*t3);result.push(V(f('x'),f('y'),f('z')))}}result.push(ps[ps.length-1]);return result}
+function P(arr){return arr.map(a=>V(...a))}
+let branches=[],filaments=[],clouds=[],roots=[],motes=[],sparkles=[];
+function branch(points,width,kind='branch',depth=0){let path=catmull(points,Math.max(7,Math.min(21,Math.floor(width+6))));let b={path,width,kind,depth,phase:rnd()*TAU};branches.push(b);return b}
+function sample(path,u){let f=clamp(u)*(path.length-1),i=Math.min(path.length-2,Math.floor(f));return mix(path[i],path[i+1],f-i)}
+function cloud(p,rx,ry,palette,alpha){clouds.push({p,rx,ry,palette,alpha,phase:rnd()*TAU,rot:rand(-PI,PI),sprite:Math.floor(rnd()*5)})}
+function fork(parent,level,isRoot=false){if(level===0)return;
+ let p=parent.path, count=level===4?4:level===3?4:level===2?3:2;
+ for(let i=0;i<count;i++){
+  let t=rand(.48,.92),start=sample(p,t),ahead=sample(p,Math.min(1,t+.12)),dx=ahead.x-start.x,dy=ahead.y-start.y,dz=ahead.z-start.z;
+  let base=Math.atan2(dy,dx),len=(isRoot?rand(30,69):rand(40,103))*Math.pow(level/3,.65), angle=base+rand(.25,1.0)*(rnd()<.5?-1:1);
+  let end=V(start.x+Math.cos(angle)*len,start.y+Math.sin(angle)*len-(isRoot?0:len*.18),start.z+dz*.6+rand(-48,48));
+  if(!isRoot){end.x=clamp(end.x,265,1335);end.y=clamp(end.y,45,540)}
+  let mid=mix(start,end,.50);mid.x+=rand(-20,20);mid.y+=rand(-20,20);
+  let before=mix(start,mid,.48),after=mix(mid,end,.58);before.x+=rand(-8,8);before.y+=rand(-5,5);after.x+=rand(-7,7);after.y+=rand(-5,5);let child=branch([start,before,mid,after,end],parent.width*rand(.36,.58),isRoot?'root':'twig',4-level);
+  if(!isRoot){for(let c=0;c<(level===1?2:1);c++){let at=V(end.x+rand(-22,22),end.y+rand(-21,21),end.z+rand(-24,24));cloud(at,rand(40,93),rand(32,75),[0,1,2,3,4,8,9][Math.floor(rnd()*7)],rand(.14,.36))}}
+  fork(child,level-1,isRoot)
+ }
+}
+// Bilateral skeleton: paired major limbs and roots share a vertical world-space axis.
+// The paired structure is real geometry; textures and particle phases remain independent.
+const mirror=p=>V(1600-p.x,p.y,p.z);
+function paired(build,root=false){
+ let bi=branches.length,ci=clouds.length,b=build(),original=branches.slice(bi),mist=clouds.slice(ci);
+ let clones=original.map(q=>({...q,path:q.path.map(mirror),phase:q.phase+.12}));
+ branches.push(...clones);
+ clouds.push(...mist.map(q=>({...q,p:mirror(q.p),rot:-q.rot,phase:q.phase+.71,sprite:(q.sprite+2)%5})));
+ if(root&&b){roots.push(b,clones[original.indexOf(b)]);}
+ return b;
+}
+const core=branch(P([[800,742,-12],[800,696,0],[800,659,5],[800,612,0],[800,568,5],[800,512,-2],[800,460,0],[800,405,-12]]),72,'trunk');
+// Circularly wrapped, two opposing families of natural growth strands.
+for(let j=0;j<15;j++){paired(()=>{
+ let a=rnd()*TAU,r=rand(11,54),phase=rnd()*TAU,turn=rand(.76,1.15),pts=[];
+ for(let i=0;i<=13;i++){let t=i/13,p=sample(core.path,t),b=a+t*TAU*turn;pts.push(V(p.x+Math.cos(b)*r*(1+.22*Math.sin(t*9+phase)),p.y+Math.sin(t*15+phase)*4,p.z+Math.sin(b)*r))}
+ return branch(pts,rand(5,19),'trunk');
+})}
+const mainPaths=[
+ [[800,535,0],[752,443,-8],[681,437,-30],[607,450,-18],[531,444,7],[452,405,10],[383,358,18]],
+ [[800,510,16],[751,412,37],[692,378,40],[649,328,22],[588,292,8],[522,299,-8],[461,329,0]],
+ [[800,486,-22],[759,390,-52],[713,322,-30],[674,257,-10],[645,195,10],[616,147,42]],
+ [[800,404,10],[774,351,16],[762,292,10],[752,229,20],[764,171,8],[741,111,-24]],
+ [[800,433,-80],[744,387,-101],[673,375,-118],[587,390,-110],[515,369,-88],[483,362,-58]],
+ [[800,471,52],[759,402,85],[706,365,108],[659,322,132],[596,279,110]]
+];
+mainPaths.forEach((p,i)=>paired(()=>{let b=branch(P(p),[27,21,22,19,23,20][i],'limb');fork(b,i%3===0?4:3);for(let j=0;j<12;j++){let u=rand(.47,1),pt=sample(b.path,u),at=add(pt,V(rand(-40,40),rand(-33,33),rand(-45,45)));cloud(at,rand(52,134),rand(50,100),[0,1,2,3,4,8][Math.floor(rnd()*6)],rand(.15,.39))}return b}));
+const rootPaths=[
+ [[799,709,14],[731,678,20],[694,704,28],[625,732,34],[563,728,0],[513,766,-14],[454,781,-10]],
+ [[798,722,-28],[741,743,-63],[695,797,-75],[633,828,-51],[580,858,-30]],
+ [[798,729,72],[776,773,87],[744,805,94],[712,843,145],[671,855,114]],
+ [[799,735,10],[741,773,10],[693,777,10],[651,751,37],[608,771,50],[564,804,50]],
+ [[800,720,-32],[738,701,-45],[668,686,-55],[620,703,-58],[581,692,-60],[539,715,-20]]
+];
+rootPaths.forEach(p=>paired(()=>{let b=branch(P(p),rand(14,24),'root');fork(b,3,true);return b},true));
+for(let j=0;j<13;j++)paired(()=>{
+ let u=rand(.12,.42),p=sample(core.path,u),a=rand(PI*.5,PI*1.5),r=rand(65,200),dir=Math.cos(a);
+ let end=V(p.x+dir*r,p.y+rand(25,108),p.z+Math.sin(a)*r*.72);
+ let p1=V(p.x+dir*r*.19,p.y-rand(12,45),p.z+Math.sin(a)*r*.18);
+ let p2=V(p.x+dir*r*.58,p.y+rand(20,75),p.z+Math.sin(a)*r*.62);
+ let b=branch([p,p1,p2,end],rand(5,16),'root');fork(b,2,true);return b
+},true);
+for(let i=0;i<8;i++)paired(()=>{
+ let u=rand(.60,.95),p=sample(core.path,u),a=rand(PI*.5,PI*1.5),r=rand(100,285),d=Math.cos(a);
+ let e=V(p.x+d*r,p.y-rand(88,220),p.z+Math.sin(a)*r*.61),m=V(p.x+d*r*.45,p.y-rand(40,100),p.z+Math.sin(a)*r*.3);
+ let b=branch([p,m,e],rand(9,19),'limb');fork(b,3);return b
+});
+// Bundled emerald timeline filaments: braided around the subtly S-shaped trunk.
+for(let j=0;j<235;j++){let phase=rand(0,TAU),radius=rand(5,53),turns=rand(.65,2.9),path=[],start=rand(0,.17),end=rand(.71,1);
+ for(let i=0;i<=69;i++){let t=lerp(start,end,i/69),p=sample(core.path,t),envelope=.86+.35*Math.sin(t*PI*2+1),a=phase+t*TAU*turns;
+ path.push(V(p.x+Math.cos(a)*radius*envelope+Math.sin(t*35+j)*1.5,p.y+Math.sin(t*18+phase)*3,p.z+Math.sin(a)*radius*envelope))}
+ filaments.push({path,w:rand(.28,1.44),kind:'green',phase:rand(0,TAU),strength:rand(.12,.68)})
+}
+for(let b of branches){if(b.kind==='trunk')continue;let count=b.kind==='limb'?11:b.kind==='root'?5:b.depth<3?2:1;
+ for(let j=0;j<count;j++){let phase=rand(0,TAU),path=b.path.map((p,i)=>{let t=i/(b.path.length-1),r=b.width*rand(.19,.42)*(1-t*.7),a=phase+t*TAU*.8;return V(p.x+Math.cos(a)*r,p.y+Math.sin(a*.7)*r*.29,p.z+Math.sin(a)*r)});filaments.push({path,w:rand(.25,1.1),kind:b.kind==='root'?'green':'blue',phase:rand(0,TAU),strength:rand(.08,.36)})}
+}
+// Dense asymmetric, nebula-like canopy. Position and volume define the overall reference silhouette.
+const leftRegions=[
+ [692,186,-35,123,94,66,0],[600,260,5,132,99,66,2],[511,351,10,103,110,57,0],
+ [452,421,4,71,63,36,2],[637,395,18,129,86,62,1],[720,426,-20,108,69,44,3]
+];
+const nebulaRegions=[
+ [800,149,0,137,83,80,4],[800,299,5,134,125,83,4],
+ ...leftRegions,...leftRegions.map(([x,y,z,rx,ry,count,pal])=>[1600-x,y,z,rx,ry,count,pal])
+];
+function normal(){let u=Math.max(.00001,rnd()),v=rnd();return Math.sqrt(-2*Math.log(u))*Math.cos(TAU*v)}
+for(let [x,y,z,rx,ry,count,pal] of nebulaRegions)for(let i=0;i<count;i++){
+ let a=rand(0,TAU),r=Math.sqrt(rnd()),p=V(x+Math.cos(a)*rx*r,y+Math.sin(a)*ry*r,z+rand(-120,120));
+ let c=rnd()<.16?3:rnd()<.12?8:pal,sz=rand(25,99)*(rnd()<.12?1.7:1);cloud(p,sz,sz*rand(.58,1.2),c,rand(.055,.25))
+}
+for(let i=0;i<100;i++){let t=rand(.0,.9),p=sample(core.path,t);cloud(add(p,V(rand(-46,46),rand(-12,12),rand(-38,38))),rand(35,95),rand(35,108),5,rand(.045,.15))}
+for(let i=0;i<65;i++){let b=roots[Math.floor(rnd()*roots.length)],p=sample(b.path,rand(0,.96));cloud(add(p,V(rand(-35,35),rand(-28,28),rand(-22,22))),rand(30,82),rand(28,63),5,rand(.035,.11))}
+// Localised luminous knots, irregularly scattered along the canopy, not a uniform cloud halo.
+for(let i=0;i<145;i++){
+ let reg=nebulaRegions[Math.floor(rnd()*nebulaRegions.length)],a=rnd()*TAU,r=Math.sqrt(rnd())*.92;
+ let p=V(reg[0]+Math.cos(a)*reg[3]*r,reg[1]+Math.sin(a)*reg[4]*r,rand(-15,85)),size=rand(10,30);
+ cloud(p,size*1.7,size*1.6,rnd()<.25?3:0,rand(.30,.67));
+ cloud(p,size*.8,size*.65,rnd()<.2?9:8,rand(.55,.98));
+}
+for(let i=0;i<54;i++){let a=rnd()*TAU,r=Math.sqrt(rnd());let p=V(800+Math.cos(a)*74*r,296+Math.sin(a)*93*r,rand(-60,60));cloud(p,rand(18,53),rand(24,67),rnd()<.35?8:4,rand(.25,.61))}
+ 
+// Fine wisps continuously trail outward beyond the bright canopy.
+const edgeWisps=[];
+for(let i=0;i<branches.length;i++){
+ let b=branches[i];if(b.kind==='root'||b.kind==='trunk'||b.width>8||i%6!==0)continue;
+ let p=b.path.at(-1),q=sample(b.path,.75),a=Math.atan2(p.y-q.y,p.x-q.x);
+ if(p.y>530||!(p.x<590||p.x>1005||p.y<235||p.y>425))continue;
+ for(let j=0;j<2;j++){
+  let d=rand(10,40)+j*19,at=V(p.x+Math.cos(a)*d+rand(-12,12),p.y+Math.sin(a)*d+rand(-12,12),p.z+rand(-14,14)),k=[0,1,2,3,4,8,9][Math.floor(rnd()*7)];
+  edgeWisps.push({p:at,rx:rand(25,67),ry:rand(10,28),palette:k,alpha:rand(.07,.20)*(1-j*.38),rot:a+rand(-.25,.25),phase:rnd()*TAU,sprite:Math.floor(rnd()*5)});
+ }
+}
+// Three independently generated turbulent emissive layers are painted around the real branches.
+// Shape field = asymmetric region masks, detail = domain-warped multifractal noise,
+// colour = density, local ionisation, green core temperature and violet shock regions.
+const crownLayers=[];
+function buildCrownLayer(depth,variant){
+ const cv=document.createElement('canvas');cv.width=1120;cv.height=690;
+ const cc=cv.getContext('2d'),im=cc.createImageData(cv.width,cv.height),out=im.data;
+ const mask=document.createElement('canvas');mask.width=cv.width;mask.height=cv.height;let mc=mask.getContext('2d');
+ const x0=70,y0=-130,ww=1460,hh=830, sx=cv.width/ww,sy=cv.height/hh;
+ mc.setTransform(sx,0,0,sy,-x0*sx,-y0*sy);
+ for(let i=0;i<nebulaRegions.length;i++){
+  let [x,y,z,rx,ry]=nebulaRegions[i]; let rr=rx*1.12,ryy=ry*1.13;
+  mc.save();mc.translate(x+Math.sign(x-800)*Math.sin(Math.abs(x-800)*.13+variant)*12,y+Math.cos(Math.abs(x-800)*.09+variant)*10);mc.scale(rr,ryy);
+  const g=mc.createRadialGradient(0,0,0,0,0,1.15);g.addColorStop(0,'rgba(255,255,255,.92)');g.addColorStop(.40,'rgba(255,255,255,.77)');g.addColorStop(.66,'rgba(255,255,255,.34)');g.addColorStop(.85,'rgba(255,255,255,.11)');g.addColorStop(1,'rgba(255,255,255,0)');mc.fillStyle=g;mc.fillRect(-1.15,-1.15,2.3,2.3);mc.restore()
+ }
+ // Fractal haze lobe chains emanate from actual terminal twigs, not a single canopy contour.
+ // Their axes follow the local branch direction; each neck thins and dissolves independently.
+ let id=0;
+ for(let b of branches){if(b.kind==='trunk'||b.kind==='root'||b.width>11)continue;id++;
+  if(hash(id,variant,840)>.59)continue;
+  const p=b.path.at(-1),q=sample(b.path,.75),a=Math.atan2(p.y-q.y,p.x-q.x);
+  if(p.y>525)continue;
+  const outer=p.x<560||p.x>1020||p.y<200||p.y>410;
+  for(let n=0;n<(outer?3:1);n++){
+   let u=hash(id,n,variant+100),ex=p.x+Math.cos(a)*(n*18+u*17),ey=p.y+Math.sin(a)*(n*18+u*17);
+   let rr=(outer?33:23)+hash(id,n,variant+61)*37,ryy=rr*(.37+hash(id,n,variant+95)*.40);
+   let alpha=(outer?.28:.19)*(1-n*.27);
+   mc.save();mc.translate(ex,ey);mc.rotate(a+(u-.5)*.85);mc.scale(rr,ryy);
+   let g=mc.createRadialGradient(0,0,0,0,0,1.0);g.addColorStop(0,'rgba(255,255,255,'+alpha+')');g.addColorStop(.28,'rgba(255,255,255,'+(alpha*.70)+')');g.addColorStop(.65,'rgba(255,255,255,'+(alpha*.21)+')');g.addColorStop(1,'rgba(255,255,255,0)');mc.fillStyle=g;mc.fillRect(-1,-1,2,2);mc.restore();
+  }
+ }
+ const maskData=mc.getImageData(0,0,cv.width,cv.height).data;
+ for(let j=0;j<cv.height;j++)for(let i=0;i<cv.width;i++){
+  let o=(j*cv.width+i)*4,mask=maskData[o+3]/255;if(mask<.003)continue;
+  let x=x0+i/sx,y=y0+j/sy,xx=Math.abs(x-800)/66+2.1+.105*Math.sin((x-800)/135),yy=y/66,ss=variant*99+121;
+  let wa=fbm(xx*.62,yy*.62,ss,4),wb=fbm(xx*.63+4,yy*.64-5,ss+17,4);
+  let nx=xx+wa*.94,ny=yy+wb*1.05;
+  let broad=fbm(nx,ny,ss+23,5);
+  let billow=fbm(nx*2.8+broad*.95,ny*2.9-broad*.83,ss+54,6);
+  let fine=fbm(x/66*9.2+billow*.72,ny*9.7-billow*.76,ss+62,5);
+  let dust=noise(x/66*49,yy*49,ss+48);
+  let turbulence=.41*broad+.41*billow+.18*fine;
+  let darkLane=fbm(nx*1.1+.72*billow,ny*1.2-.78*broad,ss+72,5);
+  let pockets=clamp((turbulence-.32)*3.3);
+  let feather=Math.pow(mask,.80)*(1.0+.38*(broad-.45));
+  let erosion=clamp((.27+.73*billow+.36*fine+.18*broad)-.20,0,1);
+  let edge=clamp(feather*1.42)*(.21+.79*erosion);
+  let tendril=Math.pow(clamp((billow-.33)*2.9),1.8);
+  let fill=clamp((turbulence-.15)*2.95)*edge*(.60+.60*tendril);
+  let emission= Math.pow(clamp((turbulence-.40)*4.2),1.65) * (.36+fine*1.17);
+  let crest=Math.pow(clamp((billow-.41)*3.7),1.7)*clamp((broad-.35)*3.4);
+  let electric=clamp(emission*1.42+crest*.45);
+  let occlude=clamp((darkLane-.23)*2.2);
+  let light=clamp((pockets*.65+electric*.53)*(.56+occlude*.48));
+  let central=gauss(x,y,800,273,110,146);
+  let left=Math.max(gauss(x,y,554,353,86,106),gauss(x,y,1046,353,86,106));
+  let violet=clamp(fbm(xx*.9+2,yy*.9,ss+85,4)*1.8-.56)*(1-central*.62);
+  let pink=clamp((violet-.31)*2.8)*Math.pow(crest,.6);
+  let aqua=clamp(central*.87+left*.2+(.55-violet)*.49);
+  let r=3+25*light+47*electric+125*pink;
+  let g=9+106*light+135*electric*aqua+26*electric;
+  let b=30+160*light+108*electric*(1-aqua*.52);
+  let flare=Math.pow(clamp((emission-.43)*1.9),2);
+  r+=flare*126;g+=flare*105;b+=flare*54;
+  let grain=(dust-.5)*21;
+  out[o]=clamp(r+grain,0,255);out[o+1]=clamp(g+grain,0,255);out[o+2]=clamp(b+grain,0,255);
+  out[o+3]=clamp(fill*(.57+occlude*.45)*(.82+electric*.31)*(variant===2?1.16:1.0))*255
+ }
+ cc.putImageData(im,0,0);return {cv,x0,y0,w:ww,h:hh,depth}
+}
+crownLayers.push(buildCrownLayer(-106,0),buildCrownLayer(-15,1),buildCrownLayer(83,2));
+// Dark, irregular gaseous foreground and rear clouds, spatially arranged around the tree.
+
+const occluders=[];
+function buildDarkCloud(id,aspect){
+ const cv=document.createElement('canvas');cv.width=300;cv.height=200;
+ const cc=cv.getContext('2d'),im=cc.createImageData(cv.width,cv.height),d=im.data;
+ for(let j=0;j<cv.height;j++)for(let i=0;i<cv.width;i++){
+  let x=(i-150)/150,y=(j-100)/100,n=fbm(x*3.3+id*4,y*3.7,id+370,5),w=fbm(x*1.8+7,y*2.1-8,id+75,4),f=fbm(x*13+n*3,y*13-w*3,id+48,4),q=Math.hypot(x,y);
+  let shape=clamp(1.08-q+(n-.48)*.74+(w-.48)*.32),edge=clamp((shape-.17)*6.8);
+  let alpha=edge*clamp((n-.28)*3.8)*(.67+f*.43);
+  let rim=Math.pow(clamp(1-shape*3.2),2)*edge*clamp((f-.27)*2.5),density=clamp((n-.34)*2.5);
+  let o=(j*cv.width+i)*4;d[o]=2+rim*15;d[o+1]=9+rim*35+(1-density)*7;d[o+2]=15+rim*40+(1-density)*9;d[o+3]=clamp(alpha)*255
+ }
+ cc.putImageData(im,0,0);return cv
+}
+// These are independent front-space cloud banks. They never inherit tree yaw, zoom or pan.
+for(let [x,y,rx,ry] of [[220,490,133,105],[337,342,57,65],[1265,466,133,55],[1185,720,133,64],[1435,625,98,49],[1430,830,113,48],[483,786,74,36],[981,779,62,28],[1470,357,65,42]]){
+ let id=occluders.length,cv=buildDarkCloud(id,rx/ry);occluders.push({x,y,rx,ry,phase:rand(0,TAU),rot:rand(-.5,.5),cv})
+}
+// Star-like sparks populate the crown, with a portion tracing all visible timelines.
+for(let i=0;i<3400;i++){let reg=nebulaRegions[Math.floor(rnd()*nebulaRegions.length)],a=rnd()*TAU,r=Math.sqrt(rnd());sparkles.push({p:V(reg[0]+Math.cos(a)*reg[3]*r,reg[1]+Math.sin(a)*reg[4]*r,reg[2]+rand(-90,90)),phase:rand(0,TAU),speed:rand(.3,2.2),size:rand(.3,1.35),color:rnd()<.15?'#f3c1ff':rnd()<.6?'#c6faff':'#7afbea'})}
+for(let i=0;i<1200;i++){let b=i<560?filaments[Math.floor(rnd()*235)]:filaments[Math.floor(rand(235,filaments.length))];motes.push({b,u:rnd(),speed:rand(.017,.115),phase:rand(0,TAU),size:rand(.45,2.0)})}
+const stars=Array.from({length:420},()=>({x:rnd()*W,y:rnd()*H,r:rand(.25,1.1),a:rand(.06,.51),phase:rnd()*TAU}));
+const flying=Array.from({length:155},()=>({x:rnd()*W,y:rnd()*H,r:rand(.4,1.7),s:rand(12,42),p:rnd()*TAU}));
+// Extra foreground glitter is seeded separately so the tree and keeper geometry do not change.
+{
+ const restoreSeed=seed;seed=183621;
+ for(let i=155;i<560;i++)flying.push({x:rnd()*W,y:rnd()*H,r:rand(.40,2.10),s:rand(12,62),p:rnd()*TAU});
+ for(let i=0;i<flying.length;i++){let f=flying[i];f.near=i%13===0;f.streak=i%6===0;f.color=['#55acff','#71c9ff','#9ceeff','#74b9ff','#b1eaff'][i%5];f.r*=f.near?1.55:1.02;f.wobble=rand(3,15);f.vy=rand(.23,.48);}
+ seed=restoreSeed;
+}
+const blueGlitterHalo=document.createElement('canvas');blueGlitterHalo.width=blueGlitterHalo.height=32;
+{
+ const c=blueGlitterHalo.getContext('2d'),g=c.createRadialGradient(16,16,0,16,16,16);
+ g.addColorStop(0,'rgba(178,235,255,.85)');g.addColorStop(.17,'rgba(93,175,255,.42)');g.addColorStop(.42,'rgba(32,108,255,.15)');g.addColorStop(1,'transparent');c.fillStyle=g;c.fillRect(0,0,32,32);
+}
+let view={yaw:0,pitch:0,zoom:.84,x:0,y:0},target={yaw:0,pitch:0,zoom:.84,x:0,y:0},paused=false,auto=false,transparent=false,t=0,rate=1,last=performance.now(),surgeStart=-100;
+let screenScale=1,offX=0,offY=0,ratio=1,baseDirty=true,frame=0,lastBase=0,previousMoving=false;
+function resize(){ratio=Math.min(devicePixelRatio||1,1.8);for(let c of [skyCanvas,world,fx,smokeCanvas]){c.width=Math.round(innerWidth*ratio);c.height=Math.round(innerHeight*ratio)}screenScale=Math.min(world.width/W,world.height/H);offX=(world.width-W*screenScale)/2;offY=(world.height-H*screenScale)/2;baseDirty=true}
+addEventListener('resize',resize);resize();
+let cy=500,cx=800,cameraTrig={a:0,b:0,ca:1,sa:0,cb:1,sb:0};
+function project(p){let x=p.x-cx,y=p.y-cy,z=p.z;let a=view.yaw,b=view.pitch,m=cameraTrig;if(m.a!==a||m.b!==b){m.a=a;m.b=b;m.ca=Math.cos(a);m.sa=Math.sin(a);m.cb=Math.cos(b);m.sb=Math.sin(b)}let xx=x*m.ca+z*m.sa,zz=-x*m.sa+z*m.ca,yy=y*m.cb-zz*m.sb,z2=y*m.sb+zz*m.cb;let perspective=1900/(1900-z2);return {x:cx+xx*perspective*view.zoom+view.x,y:cy+yy*perspective*view.zoom+view.y,z:z2,s:perspective*view.zoom}}
+function layer(c){c.setTransform(screenScale,0,0,screenScale,offX,offY);c.lineJoin='round';c.lineCap='round'}
+function clear(c){c.globalAlpha=1;c.globalCompositeOperation='source-over';c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,c.canvas.width,c.canvas.height);layer(c)}
+function sprite(c,p,rx,ry,k,s,alpha,rot){let q=project(p);c.globalAlpha=clamp(alpha);c.save();c.translate(q.x,q.y);c.rotate(rot);c.drawImage(sprites[k][s],-rx*q.s,-ry*q.s,rx*2*q.s,ry*2*q.s);c.restore()}
+function glow(c,x,y,r,color,a){if(r<1)return;let g=c.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,color);g.addColorStop(.17,color);g.addColorStop(1,'transparent');c.globalAlpha=a;c.fillStyle=g;c.fillRect(x-r,y-r,r*2,r*2);c.globalAlpha=1}
+function strokePath(c,path,color,width,alpha){c.globalAlpha=alpha;c.strokeStyle=color;c.lineWidth=width*Math.min(view.zoom,3.6);c.beginPath();for(let i=0;i<path.length;i++){let p=project(path[i]);i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y)}c.stroke()}
+function tapered(c,b,color,a){
+ const ps=b.path.map(project),L=[],R=[];c.fillStyle=color;c.globalAlpha=a;
+ for(let i=0;i<ps.length;i++){let p=ps[i],prev=ps[Math.max(0,i-1)],next=ps[Math.min(ps.length-1,i+1)],dx=next.x-prev.x,dy=next.y-prev.y,mag=Math.hypot(dx,dy)||1,t=i/(ps.length-1),wave=.91+.12*Math.sin(t*24+b.phase)+.06*Math.sin(t*67+b.phase);let r=Math.max(.18,b.width*(.075+.925*Math.pow(1-t,.88))*p.s*.5*wave);L.push([p.x-dy/mag*r,p.y+dx/mag*r]);R.push([p.x+dy/mag*r,p.y-dx/mag*r])}
+ c.beginPath();L.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));R.reverse().forEach(([x,y])=>c.lineTo(x,y));c.closePath();c.fill()
+}
+
+function drawCrown(c,L,opacity){
+ let m=project(V(L.x0+L.w/2,L.y0+L.h/2,L.depth));
+ let wr=L.w*m.s*(.63+.37*Math.abs(Math.cos(view.yaw))),hr=L.h*m.s;
+ c.globalAlpha=opacity;c.drawImage(L.cv,m.x-wr/2,m.y-hr/2,wr,hr)
+}
+// Procedural close-up: a seated, horn-crowned keeper at the origin of all timeline strands.
+// Canvas paths, hand-painted lighting gradients and generated surface details; no bitmap assets.
+const keeper=document.createElement('canvas');keeper.width=600;keeper.height=720;
+function buildKeeper(){
+ let c=keeper.getContext('2d');
+ function lin(x,y,x1,y1,stops){let g=c.createLinearGradient(x,y,x1,y1);for(let a of stops)g.addColorStop(a[0],a[1]);return g}
+ function radial(x,y,r,stops){let g=c.createRadialGradient(x,y,0,x,y,r);for(let a of stops)g.addColorStop(a[0],a[1]);return g}
+ function shape(d,fill,stroke,width=1){let p=new Path2D(d);if(fill){c.fillStyle=fill;c.fill(p)}if(stroke){c.strokeStyle=stroke;c.lineWidth=width;c.lineJoin='round';c.lineCap='round';c.stroke(p)}return p}
+ const rock=lin(30,0,560,630,[[0,'#092920'],[.28,'#03100d'],[.56,'#0f2720'],[1,'#010907']]);
+ const stoneEdge=lin(0,0,600,480,[[0,'#467c48'],[.43,'#17291b'],[.75,'#284a2c'],[1,'#6a914d']]);
+ const darkCloth=lin(80,280,540,460,[[0,'#071b12'],[.25,'#163423'],[.5,'#030b08'],[.72,'#182e19'],[1,'#051009']]);
+ const greenCloth=lin(80,270,550,420,[[0,'#112014'],[.24,'#2d5730'],[.39,'#09160c'],[.6,'#162e19'],[.77,'#42743a'],[1,'#08180e']]);
+ let gold=lin(230,50,370,270,[[0,'#4b5431'],[.12,'#e9deb0'],[.3,'#7f854d'],[.44,'#303b20'],[.63,'#aaad6b'],[.82,'#736f3b'],[1,'#292d19']]);
+ // Massive weathered throne, ancient dark stone, crescent back and flaring plinth.
+ shape('M88 657 L116 589 128 409 100 336 105 236 140 156 174 128 180 215 221 186 220 91 253 55 280 117 321 101 357 50 379 105 378 186 422 214 429 126 472 158 503 230 496 341 474 408 488 588 521 657 490 689 113 689Z',rock,stoneEdge,2.5);
+ shape('M130 641 163 576 169 413 150 346 150 261 182 207 211 242 245 162 302 131 358 162 390 243 418 207 451 260 454 346 431 415 439 576 470 642 440 659 159 659Z',lin(160,85,460,600,[[0,'#184731'],[.2,'#08170f'],[.55,'#05100d'],[1,'#101f14']]),'#274e2b',2);
+ for(let i=0;i<14;i++){let l=i%2===0,x=l?116+i*3:486-i*3;shape('M'+x+' '+(192+i*5)+' Q'+(x+(l?10:-10))+' 375 '+(x+(l?14:-14))+' 627',null,'rgba(119,156,94,.12)',1.4)}
+ // Carved frame and obsidian armrests.
+ shape('M110 346 L151 320 205 343 207 372 166 387 113 375Z',lin(120,315,200,380,[[0,'#5e7950'],[.15,'#26482d'],[.55,'#0c2014'],[1,'#061009']]),'#304d31',2);
+ shape('M490 346 L449 320 395 343 393 372 434 387 487 375Z',lin(400,315,485,380,[[0,'#0d1811'],[.5,'#1b3922'],[.82,'#5c8250'],[1,'#09140d']]),'#304d31',2);
+ shape('M95 654 140 636 460 636 509 654 525 678 480 709 121 709 74 678Z',rock,'#284328',2);
+ shape('M91 677 124 658 475 658 510 677 472 690 128 690Z','#06110c','#4b6841',1.5);
+ // Organic, heavy cloak pooling across worn throne.
+ shape('M253 238 Q203 246 180 290 L167 389 150 480 112 564 139 620 177 630 195 663 228 648 253 671 291 648 326 672 357 648 397 659 423 630 466 631 486 593 451 501 434 401 421 290 Q390 244 348 237Z',greenCloth,'#406b3a',1.7);
+ shape('M223 269 Q200 355 208 436 L172 605 194 642 226 606 257 475 275 349Z',lin(175,270,265,590,[[0,'#203a25'],[.42,'#0a1810'],[.7,'#274b29'],[1,'#07130a']]),'#253d24',1.4);
+ shape('M372 266 Q393 340 386 436 L433 610 407 647 373 604 344 480 326 348Z',lin(330,280,430,600,[[0,'#112214'],[.38,'#080f09'],[.72,'#2e4b28'],[1,'#07130a']]),'#396333',1.2);
+ // Folds with sharp deep valleys and restrained, directional green silk highlights.
+ for(let i=0;i<44;i++){
+  let side=i%2?1:-1,dx=rand(17,103),x=300+side*dx,y=rand(295,418),endx=x+side*rand(16,85),endy=rand(532,657);
+  let d='M'+x+' '+y+' Q'+(x-side*rand(3,30))+' '+(y+rand(48,97))+' '+endx+' '+endy;
+  shape(d,null,'rgba(2,10,5,'+rand(.18,.64)+')',rand(2,6));shape(d,null,'rgba(110,157,75,'+rand(.04,.22)+')',rand(.5,1.4))
+ }
+ // Seated legs, boots, split robes.
+ let leather=lin(180,400,410,640,[[0,'#121c13'],[.35,'#233929'],[.55,'#050a06'],[1,'#28462c']]);
+ shape('M247 405 Q233 421 220 444 L197 500 187 588 165 614 169 640 219 639 240 602 252 556 270 502 301 475 297 429Z',leather,'#354e30',2);
+ shape('M353 405 Q367 421 380 444 L403 500 413 588 435 614 431 640 381 639 360 602 348 556 330 502 299 475 303 429Z',leather,'#42583b',2);
+ for(let side of [-1,1]){let X=300+side*83;shape('M'+(X-13)+' 520 Q'+(X+10)+' 543 '+(X+13)+' 582 L'+(X-12)+' 599 Q'+(X-7)+' 552 '+(X-13)+' 520Z',darkCloth,'#263e27',1.5);for(let j=0;j<4;j++){shape('M'+(X-15)+' '+(548+j*9)+' Q'+X+' '+(553+j*9)+' '+(X+18)+' '+(549+j*9),null,'#405437',1.3)}}
+ shape('M227 422 Q195 425 188 463 Q185 491 204 517 Q221 531 243 506 Q255 477 253 447Z',radial(211,455,67,[[0,'#354c2c'],[.42,'#172719'],[.78,'#0a160c'],[1,'#020706']]),null);
+ shape('M373 422 Q405 425 412 463 Q415 491 396 517 Q379 531 357 506 Q345 477 347 447Z',radial(389,455,67,[[0,'#354b30'],[.42,'#19291a'],[.78,'#09130a'],[1,'#030706']]),null);
+ shape('M199 453 Q216 449 244 469 M356 469 Q384 449 401 453',null,'rgba(107,148,82,.31)',2);
+ for(let side of [-1,1]){let x=300+side*90;
+ for(let k=0;k<6;k++){let y=438+k*8;shape('M'+(x-side*22)+' '+y+' Q'+x+' '+(y+8)+' '+(x+side*18)+' '+(y+5),null,'rgba(6,18,9,.34)',1.8);shape('M'+(x-side*17)+' '+(y-1)+' Q'+x+' '+(y+4)+' '+(x+side*13)+' '+(y+3),null,'rgba(120,158,91,.21)',.8);}}
+
+ shape('M272 378 Q300 394 328 378 L345 453 324 535 300 579 276 535 255 453Z',lin(254,390,345,550,[[0,'#34642f'],[.27,'#142e17'],[.5,'#07100b'],[.78,'#234824'],[1,'#10180d']]),'#658b43',1.5);
+ // Torso with asymmetrical armor seams, collar and dark green leather.
+ shape('M257 230 Q238 241 224 265 L228 318 248 353 255 402 Q300 425 345 402 L351 353 372 318 377 265 Q361 240 343 230Z',greenCloth,'#4e753b',2);
+ shape('M257 248 Q271 275 300 286 Q330 277 343 248 L346 302 331 349 300 385 270 348 254 302Z',lin(260,245,341,380,[[0,'#365639'],[.24,'#112b17'],[.50,'#050c07'],[.77,'#29482a'],[1,'#476843']]),'#8a9c58',1.5);
+ shape('M246 277 Q267 292 294 318 L272 349 258 332Z','#1a3720','#527047',1.5);
+ shape('M354 277 Q333 292 306 318 L328 349 342 332Z','#223b22','#6a8850',1.5);
+ shape('M271 352 300 373 329 352 332 369 300 394 268 369Z',lin(266,350,332,390,[[0,'#647348'],[.46,'#212a1a'],[.72,'#8c9b55'],[1,'#2d3b23']]),'#748754',1.2);
+ shape('M254 395 Q299 410 346 395 L346 411 Q300 427 254 411Z','#111b0f','#68834a',2);
+ shape('M287 399 300 394 313 399 313 411 300 418 287 411Z','#65774b','#a3a567',1.5);
+ // Sleeves spread to the armrests. Fingers are clenched around the luminous threads.
+ const sleeveL=lin(110,282,252,370,[[0,'#22482c'],[.22,'#0b1910'],[.5,'#38583a'],[.75,'#142a18'],[1,'#07160d']]);
+ const sleeveR=lin(350,282,490,370,[[0,'#142b19'],[.35,'#34572d'],[.67,'#0c2114'],[1,'#396943']]);
+ shape('M235 254 Q211 260 199 287 L177 318 145 327 125 314 113 323 114 348 148 363 Q182 364 203 347 L236 318 253 285Z',sleeveL,'#426b3b',2);
+ shape('M365 254 Q389 260 401 287 L423 318 455 327 475 314 487 323 486 348 452 363 Q418 364 397 347 L364 318 347 285Z',sleeveR,'#426b3b',2);
+ for(let side of [-1,1]){let bx=300+side*139;for(let i=0;i<7;i++){shape('M'+(bx-side*i*4)+' '+(323+i%3*5)+' Q'+(bx+side*4-side*i*5)+' '+(341+i%3*3)+' '+(bx-side*i*5)+' '+(354-i*.8),null,'rgba(136,169,97,.23)',1.3)}}
+ shape('M127 315 146 321 145 353 128 358 117 344 117 326Z',gold,'#354e2c',1.7);
+ shape('M473 315 454 321 455 353 472 358 483 344 483 326Z',gold,'#354e2c',1.7);
+ let skin=lin(267,154,334,234,[[0,'#a9a18c'],[.18,'#d3bb9d'],[.38,'#c8a68d'],[.62,'#92705e'],[.84,'#5a4b43'],[1,'#323b32']]);
+ let handSkin=lin(102,314,145,350,[[0,'#324725'],[.32,'#9fa47a'],[.57,'#c5bd94'],[1,'#253628']]);
+ shape('M119 321 Q102 310 95 317 L88 325 94 332 105 326 107 331 91 339 94 347 104 345 112 348 124 342 129 333Z',handSkin,'#152d1c',1.3);
+ shape('M481 321 Q498 310 505 317 L512 325 506 332 495 326 493 331 509 339 506 347 496 345 488 348 476 342 471 333Z',handSkin,'#203c24',1.3);
+ for(let side of [-1,1]){let x=300+side*200;for(let i=0;i<4;i++){shape('M'+(x+side*(3+i*2))+' '+(320+i*5)+' Q'+(x+side*8)+' '+(324+i*5)+' '+(x-side*3)+' '+(329+i*4),null,'#506747',1.1)}}
+ // Shoulder-length dark hair and subtle warm reflected light. Human contours, no flat face polygons.
+ const hairShade=lin(243,152,362,268,[[0,'#34352c'],[.20,'#141815'],[.46,'#080b09'],[.70,'#171716'],[1,'#322d24']]);
+ shape('M261 159 C247 166 240 185 244 205 C237 226 238 250 245 267 C256 275 262 257 275 244 Q301 229 326 245 C338 261 353 272 365 256 C355 230 367 211 358 192 C359 171 340 156 322 151 Q291 142 261 159Z',hairShade);
+ for(let k=0;k<32;k++){
+  let side=k%2?-1:1,f=(k%16)/15,x=300+side*(17+f*34),y=157+f*17;
+  shape('M'+x+' '+y+' C'+(x+side*13)+' '+(y+20)+' '+(x+side*2)+' '+(y+55)+' '+(x+side*16)+' '+(244+f*14),null,k%4===0?'rgba(114,103,79,.31)':'rgba(2,7,4,.44)',k%4===0?.8:1.7);
+ }
+ // Neck, shaded by the sweeping green mantle.
+ shape('M280 219 C284 233 280 244 269 250 C275 263 287 269 300 272 Q320 266 331 250 C320 242 318 231 321 220Z',lin(279,219,325,269,[[0,'#4c3932'],[.30,'#a38872'],[.64,'#54493c'],[1,'#19281c']]));
+ // The reference's flowing green mantle gathers over the collar and drapes down the breast.
+ let silk=lin(224,232,380,334,[[0,'#132c1a'],[.17,'#5d9053'],[.36,'#234d2b'],[.55,'#507946'],[.74,'#102c19'],[1,'#2c5332']]);
+ shape('M219 253 C235 234 257 238 273 242 Q300 255 328 242 C344 238 366 234 382 249 Q376 274 350 285 C331 294 304 290 284 286 C268 280 243 269 219 253Z',silk);
+ shape('M249 272 Q276 280 301 283 C282 300 264 323 247 346 Q253 306 249 272Z',lin(252,272,290,336,[[0,'#294c32'],[.35,'#63945a'],[.55,'#17371f'],[1,'#0b1c11']]));
+ shape('M228 250 Q269 267 299 270 Q345 269 374 249 M242 261 Q270 277 302 276 Q344 279 358 265 M255 278 Q269 286 280 285',null,'rgba(151,191,116,.36)',1.7);
+ // Angular but smoothly illuminated face: a long jaw, prominent cheekbones and a restrained expression.
+ const face='M273 167 C281 156 291 153 300 153 C312 153 325 159 330 171 C334 182 332 195 329 207 C326 221 315 231 307 237 Q300 241 293 237 C280 230 273 219 270 207 C267 195 267 179 273 167Z';
+ let fp=shape(face,skin);c.save();c.clip(fp);
+ c.fillStyle=radial(285,172,36,[[0,'rgba(255,227,188,.52)'],[.46,'rgba(216,170,135,.14)'],[1,'transparent']]);c.fillRect(260,151,78,92);
+ c.fillStyle=radial(327,201,34,[[0,'rgba(34,38,32,.66)'],[.5,'rgba(54,49,39,.20)'],[1,'transparent']]);c.fillRect(260,151,79,93);
+ // Subtle cheekbone planes, temples, chin and eye socket shadows.
+ c.fillStyle=radial(282,205,18,[[0,'rgba(243,203,163,.18)'],[1,'transparent']]);c.fillRect(266,188,36,34);
+ c.fillStyle=radial(316,206,19,[[0,'rgba(112,78,63,.39)'],[1,'transparent']]);c.fillRect(297,187,39,38);
+ c.fillStyle=radial(300,231,17,[[0,'rgba(234,195,156,.34)'],[1,'transparent']]);c.fillRect(282,214,35,34);
+ for(let side of [-1,1]){let x=300+side*13.0;c.fillStyle=radial(x,194,13,[[0,'rgba(52,42,34,.77)'],[.5,'rgba(73,57,46,.31)'],[1,'transparent']]);c.fillRect(x-15,180,30,28)}
+ shape('M293 187 C297 187 303 187 306 190 Q304 198 305 203 C311 209 308 212 302 212 Q298 214 293 211 Q289 209 294 204Z',lin(292,188,307,211,[[0,'rgba(236,202,169,.38)'],[.43,'rgba(204,173,139,.55)'],[.76,'rgba(134,96,77,.46)'],[1,'rgba(50,38,32,.77)']]));
+ shape('M298 190 C297 197 295 203 296 206',null,'rgba(244,212,179,.38)',1.6);
+ shape('M291 209 Q294 207 297 211 M304 211 Q307 207 309 209',null,'rgba(67,41,33,.70)',1.05);
+ // Narrow almond eyes, upper lid folds, small blue-grey irises, naturally angled eyebrows.
+ for(let side of [-1,1]){
+  let x=300+side*12.7,inner=x-side*5.7,outer=x+side*6.5;
+  shape('M'+inner+' 195 Q'+x+' 190.7 '+outer+' 193.2 Q'+x+' 197 '+inner+' 195Z',lin(x,189,x,198,[[0,'#514c42'],[.55,'#b7baa6'],[1,'#7e7d6a']]));
+  c.fillStyle='#556d69';c.beginPath();c.ellipse(x,194,2.05,2.15,0,0,TAU);c.fill();c.fillStyle='#17241e';c.beginPath();c.arc(x,194,1.1,0,TAU);c.fill();c.fillStyle='#c8e0c4';c.beginPath();c.arc(x-.63,193.15,.55,0,TAU);c.fill();
+  shape('M'+inner+' 195 Q'+x+' 190.7 '+outer+' 193.2',null,'#312820',.95);
+  shape('M'+inner+' 191 Q'+x+' 185 '+outer+' 188',null,'rgba(87,65,52,.55)',.65);
+  shape('M'+(x-side*8)+' 185 Q'+x+' '+(181+(side>0?.5:0))+' '+(x+side*10)+' 182.5',null,'#332c24',2.0);
+ }
+ // Natural thin lips, philtrum, nasolabial shading and a serious neutral look.
+ shape('M288 219 C294 216.8 297 217.4 300 218.4 C303 216.9 307 217.3 312 219 C308 222.8 304 224 300 223.6 Q293 223.4 288 219Z',lin(289,216,313,225,[[0,'#79584d'],[.42,'#67463f'],[.64,'#a17b66'],[1,'#5b4240']]));
+ shape('M289 219 Q300 220.1 311 219',null,'#4a332d',.85);
+ shape('M297 213 Q300 215 303 213 M293 228 Q300 231 307 227',null,'rgba(76,54,43,.32)',.8);c.restore();
+ // Forehead hairline, parted hair behind the sculpted antique-gold headpiece.
+ shape('M270 174 Q266 162 280 153 Q299 140 320 151 Q333 156 333 173 L326 168 Q315 156 300 157 Q280 157 275 174Z',hairShade);
+ // Large curved crescent horns based on the supplied pose, with rounded 3D metal highlights.
+ const bronze=lin(222,40,300,180,[[0,'#8e8450'],[.16,'#cbb67a'],[.34,'#544c2c'],[.54,'#b59850'],[.77,'#493b22'],[1,'#8e7a42']]);
+ const horn='M285 165 C268 157 250 145 237 125 C220 102 217 81 224 61 C230 42 245 31 260 36 Q273 40 276 54 C269 45 261 43 252 47 C241 51 234 65 234 80 C234 102 247 123 264 135 Q278 146 290 147Z';
+ for(let side of [1,-1]){c.save();if(side===-1){c.translate(600,0);c.scale(-1,1)}shape(horn,bronze,'#8c7c48',.85);shape('M279 154 C253 139 235 114 229 88 C225 64 241 43 257 41',null,'rgba(239,219,157,.50)',1.3);shape('M282 159 C251 146 236 116 234 91',null,'rgba(37,34,24,.72)',1.7);c.restore();}
+ shape('M266 157 Q282 148 289 143 L300 135 311 143 Q320 148 334 157 L328 176 321 172 Q320 164 314 157 L300 151 286 157 Q280 165 279 173 L272 177Z',lin(265,143,334,176,[[0,'#6e633a'],[.22,'#ad9860'],[.48,'#493f28'],[.75,'#c1aa70'],[1,'#575231']]),'#918252',.9);
+ shape('M273 159 Q288 152 300 141 Q312 152 327 159',null,'#d0bb7b',1.05);
+ // Weathered details and green edge lighting.
+ for(let i=0;i<110;i++){let x=rand(160,440),y=rand(285,649);if((x-300)**2/145**2+(y-470)**2/220**2>1)continue;shape('M'+x+' '+y+' l'+rand(-1.8,1.8)+' '+rand(1,5),null,'rgba(115,151,79,'+rand(.04,.16)+')',.8)}
+ shape('M244 255 Q223 265 202 295 M356 255 Q377 265 398 295 M173 410 Q163 488 145 548 M427 410 Q437 488 455 548',null,'rgba(99,211,93,.44)',1.7);
+ // A little green bounce light across the cheeks.
+ c.globalCompositeOperation='screen';c.fillStyle=radial(275,204,54,[[0,'rgba(82,174,70,.14)'],[1,'transparent']]);c.fillRect(210,145,115,115);c.globalCompositeOperation='source-over';
+ // Texture and filmic light grading, preserving every shape's transparent silhouette.
+ let im=c.getImageData(0,0,keeper.width,keeper.height),d=im.data;
+ for(let y=0;y<keeper.height;y++)for(let x=0;x<keeper.width;x++){
+  let o=(y*keeper.width+x)*4;if(!d[o+3])continue;let n=fbm(x*.05,y*.05,271,4),grain=noise(x*.71,y*.73,763)-.5;
+  let v=.57+.43*n+grain*.115;
+  let hl=gauss(x,y,104,331,64,107)+gauss(x,y,496,331,64,107);
+  let face=gauss(x,y,303,193,41,49);let sh=.91-.06*face;
+  d[o]=clamp(d[o]*v*sh+grain*7+hl*4,0,255);
+  d[o+1]=clamp(d[o+1]*v*sh+grain*7+hl*19,0,255);
+  d[o+2]=clamp(d[o+2]*v*sh+grain*6+hl*5,0,255)
+ }
+ c.putImageData(im,0,0)
+}
+buildKeeper();
+// Every timeline bundle leaves one of the keeper's two actual hand positions.
+const keeperCenter=V(800,599,63),keeperW=44,keeperH=keeperW*720/600;
+const gripL=V(785.2,596.7,65),gripR=V(814.8,596.7,65);
+const gripThreads=[];
+for(let i=0;i<150;i++){
+ let g=i%2?gripL:gripR,dir=i%2?-1:1,b=branches[(i*59)%branches.length],end=sample(b.path,rand(.25,.83)),angle=rand(0,TAU);
+ let p1=V(g.x+dir*rand(9,32),g.y+rand(-24,27),g.z+rand(-13,16)),p2=V(800+dir*rand(18,80),lerp(599,end.y,.47),end.z*.42+rand(-13,22));
+ let p0=V(g.x+rand(-1,1),g.y+rand(-1,1),g.z+rand(-1,1));let path=catmull([p0,p1,p2,mix(p2,end,.70),end],15);
+ gripThreads.push({path,w:rand(.13,.54),phase:rand(0,TAU),speed:rand(.11,.33)})
+}
+function drawCore(c){
+ let anchor=project(keeperCenter),z=view.zoom,detail=clamp((z-2.5)/4.8);detail=detail*detail*(3-2*detail);if(detail<.002)return;
+ // The pocket and figure are naturally very small from the outer multiverse.
+ if(detail>.03){let g=c.createRadialGradient(anchor.x,anchor.y,0,anchor.x,anchor.y,49*anchor.s);g.addColorStop(0,'rgba(0,5,3,.98)');g.addColorStop(.42,'rgba(0,12,6,.93)');g.addColorStop(1,'transparent');c.globalCompositeOperation='source-over';c.globalAlpha=detail;c.fillStyle=g;c.fillRect(anchor.x-49*anchor.s,anchor.y-49*anchor.s,98*anchor.s,98*anchor.s)}
+ c.globalCompositeOperation='screen';
+ for(let f of gripThreads){strokePath(c,f.path,'#40ce4b',f.w,.26*detail);let q=(t*f.speed+f.phase)%1,p=project(sample(f.path,q)),p2=project(sample(f.path,clamp(q-.032)));c.beginPath();c.moveTo(p2.x,p2.y);c.lineTo(p.x,p.y);c.strokeStyle='#baff94';c.lineWidth=Math.max(.3,f.w*Math.min(anchor.s,4)*.9);c.globalAlpha=.4;c.stroke()}
+ c.globalAlpha=detail;c.globalCompositeOperation='source-over';let w=keeperW*anchor.s,h=keeperH*anchor.s;c.drawImage(keeper,anchor.x-w/2,anchor.y-h*.46,w,h);
+ c.globalCompositeOperation='screen';
+ if(detail>.2){glow(c,anchor.x,anchor.y-h*.11,w*.48,'#174f22',.14*detail);glow(c,anchor.x-w*.35,anchor.y+h*.03,w*.22,'#2bba39',.18*detail);glow(c,anchor.x+w*.35,anchor.y+h*.03,w*.22,'#2bba39',.18*detail)}
+ for(let p of [gripL,gripR]){let q=project(p);glow(c,q.x,q.y,6.0*q.s,'#46ff45',.40+detail*.14);glow(c,q.x,q.y,1.55*q.s,'#e0ffb8',.73);c.lineWidth=.21*q.s;c.strokeStyle='#f4ffe3';c.globalAlpha=.64;for(let i=0;i<6;i++){let a=t*.7+i*TAU/6;c.beginPath();c.moveTo(q.x+Math.cos(a)*q.s,q.y+Math.sin(a)*q.s);c.lineTo(q.x+Math.cos(a+.5)*3*q.s,q.y+Math.sin(a+.5)*3*q.s);c.stroke()}}
+ c.globalAlpha=1;c.globalCompositeOperation='source-over'
+}
+function renderSky(){
+ skyCtx.setTransform(1,0,0,1,0,0);skyCtx.clearRect(0,0,skyCanvas.width,skyCanvas.height);if(transparent)return;
+ const w=skyCanvas.width,h=skyCanvas.height,dx=Math.sin(t*.095)*w*.021,dy=Math.cos(t*.082)*h*.021;
+ skyCtx.globalCompositeOperation='source-over';skyCtx.globalAlpha=1;skyCtx.drawImage(bg,dx-w*.045,dy-h*.045,w*1.09,h*1.09);
+ skyCtx.globalCompositeOperation='screen';
+ for(let k=0;k<4;k++){let x=w*(.19+k*.22+.105*Math.sin(t*.12+k*2.1)),y=h*(.28+.32*(k%2)+.15*Math.cos(t*.095+k)),r=w*(.32+.045*Math.sin(t*.14+k)),g=skyCtx.createRadialGradient(x,y,0,x,y,r);
+  g.addColorStop(0,['rgba(0,79,122,.19)','rgba(21,17,105,.14)','rgba(0,124,68,.15)','rgba(0,61,96,.13)'][k]);g.addColorStop(1,'transparent');skyCtx.fillStyle=g;skyCtx.fillRect(x-r,y-r,r*2,r*2);
+ }
+ skyCtx.globalCompositeOperation='source-over';
+}
+function renderBase(fast=false){
+ clear(ctx);
+ if(!transparent){ctx.globalCompositeOperation='screen';
+ for(let s of stars){ctx.globalAlpha=s.a*.7;ctx.fillStyle='#9ee8ff';ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,TAU);ctx.fill()}ctx.globalAlpha=1}
+ ctx.globalCompositeOperation='screen';
+ let p=project(V(800,604,-25));glow(ctx,p.x,p.y,197*p.s,'#0d7434',.25);glow(ctx,p.x,p.y,95*p.s,'#169533',.28);
+ drawCrown(ctx,crownLayers[0],.95);drawCrown(ctx,crownLayers[1],.95);
+ ctx.save();ctx.filter='blur('+Math.max(2,6*screenScale)+'px)';drawCrown(ctx,crownLayers[1],.32);ctx.restore();
+ let nexus=project(V(800,280,-18));glow(ctx,nexus.x,nexus.y,130*nexus.s,'#17bdbe',.18);glow(ctx,nexus.x,nexus.y,49*nexus.s,'#a8ffdb',.29);
+ // Thick, irregular root and bough silhouettes, partially illuminated by dielectric green rim light.
+ ctx.globalCompositeOperation='source-over';let sorted=branches.slice().sort((a,b)=>a.path[0].z-b.path[0].z);
+ for(let b of sorted){if(fast&&b.width<2.8)continue;let isRoot=b.kind==='root',isTrunk=b.kind==='trunk';
+ tapered(ctx,b,isRoot?'#072b26':isTrunk?'#0b3924':'#06222e',.97);
+ if(b.width>5){tapered(ctx,{...b,width:b.width*.67},isRoot?'#03100e':isTrunk?'#041d12':'#040f1c',.96);
+ // a narrow uneven edge light, not a parallel neon outline
+ if(b.width>9){let path=b.path.map((p,i)=>V(p.x+(b.width*.26)*(1-i/b.path.length)+1.5*Math.sin(i*.53+b.phase),p.y+Math.cos(i*.48+b.phase)*1.6,p.z));strokePath(ctx,path,isRoot?'#20604a':isTrunk?'#37833c':'#1e5664',Math.min(2.5,b.width*.095),.57)}
+ }}
+ ctx.globalCompositeOperation='screen';
+ let up=project(V(800,450,0)),down=project(V(800,780,0)),living=ctx.createLinearGradient(up.x,up.y,down.x,down.y);
+ living.addColorStop(0,'rgba(47,143,68,.20)');living.addColorStop(.29,'rgba(58,183,50,.38)');living.addColorStop(.49,'rgba(161,255,78,.99)');living.addColorStop(.67,'rgba(48,220,48,.70)');living.addColorStop(1,'rgba(29,118,47,.35)');
+ for(let i=0;i<filaments.length;i++){let f=filaments[i];if(fast&&i>235&&i%3!==0)continue;let a=f.kind==='green'?.55:.20;strokePath(ctx,f.path,f.kind==='green'?living:'#3c98ba',f.w,f.strength*a)}
+ // Particles and textured nebula in the foreground conceal parts of branches and form a dense crown.
+ ctx.globalCompositeOperation='source-over';drawCrown(ctx,crownLayers[2],.80);ctx.globalCompositeOperation='screen';
+ // Volumetric diffusion fills voids in the dense crown while preserving dark structural limbs.
+ if(view.zoom<3.4){ctx.save();ctx.filter='blur('+Math.max(3,7*screenScale)+'px)';drawCrown(ctx,crownLayers[0],.19);drawCrown(ctx,crownLayers[2],.22);ctx.restore()}
+ for(let i=0;i<clouds.length;i+=(fast?19:8)){let s=clouds[i];if(s.palette===5)sprite(ctx,s.p,s.rx*.74,s.ry*.74,s.palette,s.sprite,s.alpha*.55,s.rot);else if(s.rx<59)sprite(ctx,s.p,s.rx*.75,s.ry*.75,s.palette,s.sprite,s.alpha*.45,s.rot)}
+ p=project(V(800,607,10));glow(ctx,p.x,p.y,105*p.s,'#1d9b23',.15);glow(ctx,p.x,p.y,35*p.s,'#90ff3f',.24);
+ for(let i=0;i<clouds.length;i+=3){let q=clouds[i];if(q.palette===5&&q.p.y>530&&q.p.y<685)sprite(ctx,q.p,q.rx*.40,q.ry*.55,5,q.sprite,q.alpha*.40,q.rot)}
+ let c=project(V(800,275,13));glow(ctx,c.x,c.y,55*c.s,'#55e9d9',.22);
+ ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
+}
+function renderSmoke(){
+ clear(smokeCtx);if(transparent)return;
+ // Foreground clouds are drawn in screen/scene space. No project(), no parent transform.
+ let f=1-clamp((view.zoom-2.0)/4)*.45;
+ for(let s of occluders){let dx=Math.sin(t*.065+s.phase)*12,dy=Math.cos(t*.047+s.phase)*10;
+ smokeCtx.globalAlpha=f*.88;smokeCtx.save();smokeCtx.translate(s.x+dx,s.y+dy);smokeCtx.rotate(s.rot+Math.sin(t*.039+s.phase)*.06);smokeCtx.drawImage(s.cv,-s.rx,-s.ry,s.rx*2,s.ry*2);smokeCtx.restore()}
+ smokeCtx.globalAlpha=1
+}
+function renderAnimation(){
+ clear(over);over.globalCompositeOperation='screen';
+ if(view.zoom<3.4){
+  for(let j=0;j<2;j++){let L=crownLayers[j],anchor=project(V(L.x0+L.w/2,L.y0+L.h/2,L.depth)),wr=L.w*anchor.s*(.63+.37*Math.abs(Math.cos(view.yaw))),hr=L.h*anchor.s;
+   over.globalAlpha=.065+.045*Math.sin(t*.9+j*2.8);over.drawImage(L.cv,anchor.x-wr/2+Math.sin(t*.32+j)*4*anchor.s,anchor.y-hr/2+Math.cos(t*.25+j)*3*anchor.s,wr,hr)
+  }
+ }
+ // Soft distal tendrils continually plume out of their branch clusters.
+ if(view.zoom<3.4){for(let e of edgeWisps){let f=.5+.5*Math.sin(t*.24+e.phase),d=7+18*f,p=V(e.p.x+Math.cos(e.rot)*d,e.p.y+Math.sin(e.rot)*d,e.p.z);sprite(over,p,e.rx*(.95+.32*f),e.ry*(1+.28*f),e.palette,e.sprite,e.alpha*(.48+.34*(1-f)),e.rot+.09*Math.sin(t*.19+e.phase));}}
+ // Animated gaseous streams: slow turbulent breathing throughout the canopy.
+ for(let i=0;i<clouds.length;i+=28){let s=clouds[i],a=s.phase;let p=V(s.p.x+Math.sin(t*.55+a)*13,s.p.y+Math.cos(t*.40+a)*9,s.p.z+Math.sin(t*.18+a)*8);sprite(over,p,s.rx*(1+.055*Math.sin(t*.5+a)),s.ry,s.palette,s.sprite,s.alpha*(.12+.09*Math.sin(t*.85+a)),s.rot+t*.014)}
+ for(let b of filaments.slice(0,235).filter((_,i)=>i%3===0)){let v=.3+.7*(Math.sin(t*2.1+b.phase)*.5+.5);strokePath(over,b.path,'#81ff62',b.w*.42,b.strength*v*.39)}
+ // Larger energy waves climb the trunk and race outward through the branching timelines.
+ for(let j=0;j<50;j++){let f=filaments[(j*37)%filaments.length],u=(t*(.12+(j%5)*.014)+j*.067)%1,from=clamp(u-.075),green=f.kind==='green';
+ let a=project(sample(f.path,from)),b=project(sample(f.path,u));let g=over.createLinearGradient(a.x,a.y,b.x,b.y);g.addColorStop(0,'transparent');g.addColorStop(.6,green?'#43fe6e':'#1caad0');g.addColorStop(1,green?'#caffb2':'#b7f7ff');over.strokeStyle=g;over.lineWidth=(green?.95:.8)*Math.min(view.zoom,3.8);over.globalAlpha=.5;over.beginPath();for(let k=0;k<=12;k++){let p=project(sample(f.path,lerp(from,u,k/12)));k?over.lineTo(p.x,p.y):over.moveTo(p.x,p.y)}over.stroke()
+ }
+ // Individual pulses travel along root, trunk and branch geometry.
+ for(let m of motes){let u=(m.u+t*m.speed)%1;if(m.b.kind==='green'&&m.b.path[0].y<660)u=1-u;let path=m.b.path,p=project(sample(path,u)),q=project(sample(path,clamp(u-.023)));let flick=.45+.55*Math.sin(u*PI),g=m.b.kind==='green';if(p.x<-20||p.x>W+20||p.y<-20||p.y>H+20)continue;
+ over.strokeStyle=g?'#a7ff8a':'#9eeeff';over.lineWidth=Math.max(.30,m.size*Math.min(p.s,2.9)*.58);over.globalAlpha=flick*.60;over.beginPath();over.moveTo(q.x,q.y);over.lineTo(p.x,p.y);over.stroke();over.globalAlpha=flick*.53;over.fillStyle=g?'#d6ffaf':'#d0faff';over.beginPath();over.arc(p.x,p.y,m.size*.38*Math.min(p.s,2.8),0,TAU);over.fill();
+ }
+ for(let s of sparkles){let p=project(V(s.p.x+Math.sin(t*.22+s.phase)*4,s.p.y+Math.cos(t*.25+s.phase)*4,s.p.z)),a=Math.pow(.5+.5*Math.sin(t*s.speed+s.phase),2);if(a<.16||p.x<-10||p.x>W+10||p.y<-10||p.y>H+10)continue;over.fillStyle=s.color;over.globalAlpha=a*.39;over.beginPath();over.arc(p.x,p.y,(s.size*.66+.13*a)*Math.min(p.s,2.6),0,TAU);over.fill();if(a>.97&&s.size>1.23){over.strokeStyle=s.color;over.globalAlpha=.26;over.lineWidth=.7;over.beginPath();over.moveTo(p.x-3,p.y);over.lineTo(p.x+3,p.y);over.moveTo(p.x,p.y-3);over.lineTo(p.x,p.y+3);over.stroke()}}
+ for(let j=0;j<5;j++){let u=(t*.21+j*.23)%1,pt=project(sample(core.path,u));let a=Math.sin(u*PI);glow(over,pt.x,pt.y,38*pt.s,'#75ff54',a*.19);glow(over,pt.x,pt.y,10*pt.s,'#e1ffa3',a*.24)}
+ let p=project(V(800,608,14));glow(over,p.x,p.y,72*p.s,'#54ff5c',.12+.075*Math.sin(t*1.3));glow(over,p.x,p.y,20*p.s,'#ddffa2',.12+.1*Math.sin(t*2.0));
+ let c=project(V(800,295,5));glow(over,c.x,c.y,32*c.s,'#9affed',.17+.09*Math.sin(t*.9));
+ // A timed wave starts at the roots, climbs the spine, then bursts into the crown.
+ let natural=(t+2.6)%9.5,manual=t-surgeStart,stage=manual<3.8?manual:natural;
+ if(stage>=0&&stage<3.8){
+  let rootStage=clamp(stage*.72),u=clamp((stage-.32)*.56),wave=project(sample(core.path,u));
+  if(stage<2.3){glow(over,wave.x,wave.y,(52+22*Math.sin(u*PI))*wave.s,'#62ff44',.29*Math.sin(clamp(stage/2.3)*PI));glow(over,wave.x,wave.y,18*wave.s,'#d7ffab',.44*Math.sin(clamp(stage/2.3)*PI))}
+  if(stage<1.2)for(let root of roots){let p=project(sample(root.path,1-rootStage));glow(over,p.x,p.y,22*p.s,'#6aff64',.22*(1-stage/1.2))}
+  if(stage>1.35)for(let j=0;j<branches.length;j+=11){let b=branches[j];if(b.kind==='root'||b.kind==='trunk')continue;let q=clamp((stage-1.35)*.55),pt=project(sample(b.path,q));glow(over,pt.x,pt.y,12*pt.s,'#63ecff',.35*Math.sin(q*PI))}
+ }
+
+ if(!transparent){
+  over.globalCompositeOperation='screen';
+  for(let f of flying){
+   let x=((f.x+t*f.s+f.wobble*Math.sin(t*.31+f.p))%W+W)%W,y=((f.y+t*f.s*f.vy+f.wobble*Math.sin(t*.45+f.p))%H+H)%H;
+   let flicker=.5+.5*Math.sin(t*(.8+f.s*.018)+f.p),edge=clamp(Math.min(x,W-x,y,H-y)/19),a=(.20+.59*flicker*flicker)*edge;
+   if(a<.025)continue;
+   if(f.near){let r=f.r*4.5;over.globalAlpha=a*.62;over.drawImage(blueGlitterHalo,x-r,y-r,r*2,r*2);}
+   if(f.streak){let tail=2.7+f.s*.16;over.strokeStyle=f.color;over.lineWidth=Math.max(.38,f.r*.48);over.globalAlpha=a*.21;over.beginPath();over.moveTo(x-tail,y-tail*f.vy);over.lineTo(x,y);over.stroke();}
+   over.globalAlpha=a;over.fillStyle=f.color;over.beginPath();over.arc(x,y,f.r*(.72+.28*flicker),0,TAU);over.fill();
+   if(f.near&&flicker>.92){over.strokeStyle='#d4f5ff';over.globalAlpha=a*.38;over.lineWidth=.65;over.beginPath();over.moveTo(x-f.r*1.9,y);over.lineTo(x+f.r*1.9,y);over.moveTo(x,y-f.r*1.9);over.lineTo(x,y+f.r*1.9);over.stroke();}
+  }
+ }
+ over.globalCompositeOperation='source-over';over.globalAlpha=1;drawCore(over);
+}
+function animate(now){let dt=Math.min(.25,(now-last)/1000);last=now;if(!paused)t+=dt*rate;if(auto&&!paused)target.yaw+=dt*.15*rate;let moving=false;for(let k in view){let change=target[k]-view[k];if(Math.abs(change)>.001){view[k]+=change*(1-Math.exp(-dt*3.9));moving=true}else if(change!==0){view[k]=target[k];moving=true}}if(moving||previousMoving)baseDirty=true;if(baseDirty&&(now-lastBase>48||!moving)){renderBase(moving);lastBase=now;baseDirty=false}previousMoving=moving;if(!paused||moving||frame===0)renderAnimation();if(!paused||moving||frame===0){renderSmoke();renderSky()}frame++;requestAnimationFrame(animate)}
+// Orbit is limited when manually dragged to keep the reference angle easy to recover.
+let drag=null;world.addEventListener('pointerdown',e=>{world.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,yaw:target.yaw,pitch:target.pitch,pan:e.shiftKey,px:target.x,py:target.y};auto=false;document.getElementById('orbit').classList.remove('active')});
+world.addEventListener('pointermove',e=>{if(!drag)return;if(drag.pan){target.x=drag.px+(e.clientX-drag.x)*ratio/screenScale;target.y=drag.py+(e.clientY-drag.y)*ratio/screenScale}else{target.yaw=drag.yaw+(e.clientX-drag.x)*.004;target.pitch=clamp(drag.pitch+(e.clientY-drag.y)*.003,-.55,.55)}});
+world.addEventListener('pointerup',()=>drag=null);world.addEventListener('pointercancel',()=>drag=null);
+world.addEventListener('wheel',e=>{e.preventDefault();let z=clamp(target.zoom*Math.exp(-e.deltaY*.0011),.55,12.0);if(z>2.3){target.yaw=lerp(target.yaw,0,.12);target.pitch=lerp(target.pitch,0,.12);target.x=0;target.y=-(599-500)*z}else{target.x*=.7;target.y*=.7}target.zoom=z;document.getElementById('core').textContent=z>5?'Return to tree':'Enter core'},{passive:false});
+const $=id=>document.getElementById(id);
+function enterCore(){auto=false;$('orbit').classList.remove('active');if(target.zoom>5){target={yaw:0,pitch:0,zoom:.84,x:0,y:0};$('core').textContent='Enter core'}else{target={yaw:0,pitch:0,zoom:10.5,x:0,y:-1039.5};$('core').textContent='Return to tree'}}
+$('core').onclick=enterCore;
+$('music').onclick=()=>{const audio=$('background-music');if(audio.paused){audio.play().then(()=>updateMusicButton()).catch(()=>{});}else{audio.pause();}updateMusicButton()};
+function updateMusicButton(){const playing=!$('background-music').paused;$('music').textContent=playing?'♫ Music on':'♫ Music off';$('music').classList.toggle('active',playing);$('music').setAttribute('aria-label',playing?'Pause background music':'Play background music');$('music').title=playing?'Pause background music':'Play background music'}
+const backgroundMusic=$('background-music');backgroundMusic.volume=.42;backgroundMusic.play().then(updateMusicButton).catch(updateMusicButton);backgroundMusic.addEventListener('play',updateMusicButton);backgroundMusic.addEventListener('pause',updateMusicButton);
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Play':'Pause';$('pause').classList.toggle('active',paused)};
+$('orbit').onclick=()=>{auto=!auto;$('orbit').classList.toggle('active',auto)};
+$('surge').onclick=()=>{if(paused){paused=false;$('pause').textContent='Pause';$('pause').classList.remove('active')}surgeStart=t};
+$('scene').onclick=()=>{transparent=!transparent;document.body.classList.toggle('transparent',transparent);$('scene').textContent=transparent?'Cosmic scene':'Tree only';$('scene').classList.toggle('active',transparent);baseDirty=true;renderAnimation();renderSmoke();renderSky()};
+$('reset').onclick=()=>{target={yaw:0,pitch:0,zoom:.84,x:0,y:0};auto=false;$('core').textContent='Enter core';$('orbit').classList.remove('active')};
+$('full').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen?.()};
+$('speed').oninput=e=>rate=Number(e.target.value);
+$('save').onclick=()=>{let out=document.createElement('canvas');out.width=world.width;out.height=world.height;let c=out.getContext('2d');c.drawImage(skyCanvas,0,0);c.drawImage(world,0,0);c.drawImage(fx,0,0);c.drawImage(smokeCanvas,0,0);let a=document.createElement('a');a.download='Yggdrasil.png';a.href=out.toDataURL('image/png');a.click()};
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.key.toLowerCase()==='h')document.body.classList.toggle('clean');if(e.code==='Space'){e.preventDefault();$('pause').click()}if(e.key.toLowerCase()==='r')$('reset').click();if(e.key.toLowerCase()==='c')enterCore()});
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
